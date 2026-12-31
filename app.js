@@ -1,7 +1,700 @@
 (function () {
   'use strict';
-  // --- src/config.js ---
+  // --- src/patrol/world.js ---
   const __m0 = (function () {
+// Координаты в метрах. По оси z идёт дорога от КПП к плацу.
+const blocks = [
+  // x, z, ширина, глубина, высота, цвет
+  [-12.5, 24, 1, 50, 3, 0x556678],
+  [12.5, 24, 1, 50, 3, 0x556678],
+  [0, -0.5, 24, 1, 3, 0x556678],
+  [0, 48.5, 24, 1, 3, 0x556678],
+  [-9, 7, 6, 9, 4, 0x46606a],
+  [9, 10, 6, 9, 4, 0xa05339],
+  [-6, 17, 12, 2, 3, 0x657368],
+  [10, 17, 4, 2, 3, 0x657368],
+  [5, 24, 5, 4, 2.4, 0x9e5036],
+  [-9, 23, 4, 6, 3, 0x42657a],
+  [-10, 32, 4, 2, 3, 0x657368],
+  [6, 32, 12, 2, 3, 0x657368],
+  [-9, 40, 4, 5, 3, 0xa05339],
+  [9, 40, 4, 5, 3, 0x42657a],
+  [-3, 11, 2, 2, 1.7, 0x916540],
+  [-3, 25, 2, 2, 1.7, 0x916540],
+  [3, 38, 2, 2, 1.7, 0x916540],
+];
+
+const route = [
+  { x: 4, z: 13, area: 'КПП', task: 'Забери посылку Владоса' },
+  { x: -5, z: 29, area: 'Склад', task: 'Найди батарею для гирлянды' },
+  { x: 0, z: 44, area: 'Плац', task: 'Зажги ёлку' },
+];
+
+function createPatrol() {
+  return {
+    x: 0,
+    z: 4,
+    yaw: 0,
+    hp: 100,
+    stage: 0,
+    time: 0,
+    cooldown: 0,
+    hurt: 0,
+    hit: 0,
+    kills: 0,
+    steps: 0,
+    bolts: [],
+    supplies: [
+      { x: 4, z: 19 },
+      { x: -4, z: 35 },
+    ],
+    drones: [
+      [0, 12],
+      [5, 21],
+      [-5, 27],
+      [-4, 38],
+      [3, 43],
+      [0, 46],
+    ].map(([x, z], i) => ({ x, z, hp: i === 5 ? 5 : 2, delay: 1 + i * 0.15, phase: i })),
+  };
+}
+
+function blocked(x, z, r = 0.3) {
+  return blocks.some(([bx, bz, w, d]) => Math.abs(x - bx) < w / 2 + r && Math.abs(z - bz) < d / 2 + r);
+}
+
+function clearPath(a, b) {
+  const n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) * 8);
+  for (let i = 1; i < n; i++) {
+    if (blocked(a.x + ((b.x - a.x) * i) / n, a.z + ((b.z - a.z) * i) / n, 0.04)) return false;
+  }
+  return true;
+}
+
+function camera(s, third) {
+  let back = 0;
+  if (third) {
+    for (let d = 0.1; d <= 3; d += 0.1) {
+      if (blocked(s.x - Math.sin(s.yaw) * d, s.z - Math.cos(s.yaw) * d, 0.22)) break;
+      back = d;
+    }
+  }
+  return { x: s.x - Math.sin(s.yaw) * back, z: s.z - Math.cos(s.yaw) * back, back };
+}
+
+function move(p, dx, dz) {
+  if (!blocked(p.x + dx, p.z)) p.x += dx;
+  if (!blocked(p.x, p.z + dz)) p.z += dz;
+}
+
+function tick(s, input, dt, sound) {
+  if (!s.hp || s.stage === route.length) return;
+  s.time += dt;
+  for (const key of ['cooldown', 'hurt', 'hit']) s[key] = Math.max(0, s[key] - dt);
+  s.yaw += input.turn * dt * 2.6;
+  const sin = Math.sin(s.yaw),
+    cos = Math.cos(s.yaw);
+  const { forward, right } = input;
+  const speed = Math.hypot(forward, right);
+  const step = (dt * 6) / Math.max(1, speed);
+  move(s, (sin * forward + cos * right) * step, (cos * forward - sin * right) * step);
+  s.steps += speed * step * 2.5;
+  const distance = (p) => Math.hypot(p.x - s.x, p.z - s.z);
+
+  if (input.fire && !s.cooldown) {
+    s.cooldown = 0.21;
+    const target = s.drones
+      .filter((p) => {
+        const dx = p.x - s.x,
+          dz = p.z - s.z;
+        return (
+          dx * sin + dz * cos > 0 &&
+          Math.abs(dx * cos - dz * sin) < 0.68 + distance(p) * 0.055 &&
+          clearPath(s, p)
+        );
+      })
+      .sort((a, b) => distance(a) - distance(b))[0];
+    if (target) {
+      s.hit = 0.14;
+      target.flash = 0.12;
+      if (--target.hp === 0) {
+        s.kills++;
+        s.drones.splice(s.drones.indexOf(target), 1);
+      }
+    }
+    sound(target ? 'hit' : 'shot');
+  }
+
+  for (const p of s.drones) {
+    p.flash = Math.max(0, (p.flash || 0) - dt);
+    const d = distance(p);
+    if (d > 15 || !clearPath(p, s)) continue;
+    const dx = (s.x - p.x) / (d || 1),
+      dz = (s.z - p.z) / (d || 1);
+    const drift = Math.sin(s.time * 1.8 + p.phase) * 0.85,
+      approach = d > 5 ? 1.6 : d < 3 ? -1 : 0;
+    move(p, (dx * approach - dz * drift) * dt, (dz * approach + dx * drift) * dt);
+    p.delay -= dt;
+    if (p.delay <= 0) {
+      p.delay = 2.3;
+      s.bolts.push({ x: p.x, z: p.z, dx, dz });
+    }
+  }
+  s.bolts = s.bolts.filter((b) => {
+    b.x += b.dx * dt * 6;
+    b.z += b.dz * dt * 6;
+    if (blocked(b.x, b.z, 0.08)) return false;
+    if (distance(b) > 0.52) return true;
+    if (!s.hurt) {
+      s.hp = Math.max(0, s.hp - 15);
+      s.hurt = 0.55;
+      sound('fail');
+    }
+    return false;
+  });
+  if (!s.hp) return;
+  s.supplies = s.supplies.filter((p) => {
+    if (distance(p) > 1.4 || s.hp === 100) return true;
+    s.hp = Math.min(100, s.hp + 40);
+    sound('ok');
+    return false;
+  });
+  if (distance(route[s.stage]) < 1.7 && (s.stage < 2 || !s.drones.length)) {
+    s.stage++;
+    sound('ok');
+  }
+}
+    return { blocks: blocks, route: route, createPatrol: createPatrol, blocked: blocked, clearPath: clearPath, camera: camera, move: move, tick: tick };
+  })();
+  // --- src/patrol/render.js ---
+  const __m1 = (function () {
+    const { blocks, camera, route } = __m0;
+// Кубические модели собираются в один буфер. Локальные оси камеры — вправо, вверх, вперёд.
+const vertex = `
+attribute vec3 pos, tint;
+uniform vec3 eye;
+uniform vec2 facing, scale;
+uniform float pitch;
+varying vec3 color;
+void main(){
+  vec3 p=pos-eye;
+  float depth=dot(p.xz,facing);
+  float side=dot(p.xz,vec2(facing.y,-facing.x));
+  gl_Position=vec4(side*scale.x,(p.y+pitch*depth)*scale.y,depth*1.001-0.14,depth);
+  color=mix(tint,vec3(.97,.65,.49),smoothstep(10.,68.,depth));
+}`;
+const fragment = `
+precision mediump float;
+varying vec3 color;
+void main(){gl_FragColor=vec4(color,1.);}
+`;
+
+const faces = [
+  [0, 1, 3, 2, 0.85],
+  [4, 5, 7, 6, 0.72],
+  [0, 4, 6, 2, 0.62],
+  [1, 5, 7, 3, 0.94],
+  [2, 3, 7, 6, 1.12],
+  [0, 1, 5, 4, 0.5],
+];
+
+function createView(canvas) {
+  const gl = canvas.getContext('webgl', { alpha: true, antialias: true });
+  if (!gl) return null;
+  const program = gl.createProgram();
+  for (const [type, source] of [
+    [gl.VERTEX_SHADER, vertex],
+    [gl.FRAGMENT_SHADER, fragment],
+  ]) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    gl.attachShader(program, shader);
+    gl.deleteShader(shader);
+  }
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return null;
+  gl.useProgram(program);
+  gl.enable(gl.DEPTH_TEST);
+  gl.clearColor(0, 0, 0, 0);
+  const attrs = ['pos', 'tint'].map((k) => gl.getAttribLocation(program, k));
+  const [eye, facing, scale, pitch] = ['eye', 'facing', 'scale', 'pitch'].map((k) =>
+    gl.getUniformLocation(program, k),
+  );
+  const fixed = gl.createBuffer(),
+    moving = gl.createBuffer();
+  const data = new Float32Array(216 * 1600);
+  let n = 0;
+  function box(x, y, z, w, h, d, color, angle = 0) {
+    const c = Math.cos(angle),
+      s = Math.sin(angle);
+    for (const [a, b, e, f, light] of faces) {
+      for (const i of [a, b, e, a, e, f]) {
+        const dx = (i & 1 ? 0.5 : -0.5) * w,
+          dz = (i & 4 ? 0.5 : -0.5) * d;
+        data[n++] = x + c * dx + s * dz;
+        data[n++] = y + (i & 2 ? 0.5 : -0.5) * h;
+        data[n++] = z + c * dz - s * dx;
+        data[n++] = ((color >> 16) * light) / 255;
+        data[n++] = (((color >> 8) & 255) * light) / 255;
+        data[n++] = ((color & 255) * light) / 255;
+      }
+    }
+  }
+  const snow = 0xd6e6ee,
+    ink = 0x192939,
+    gold = 0xffb52c,
+    red = 0xff3725,
+    mint = 0x50ffda;
+  box(0, -0.1, 24, 130, 0.2, 140, 0xbacdda);
+  for (let i = 0; i < 32; i++) {
+    const a = (i * Math.PI) / 16;
+    const h = 10 + Math.sin(i * 47) * 5;
+    for (let j = 0; j < 6; j++) {
+      box(
+        Math.sin(a) * 42,
+        (j * h) / 6,
+        24 + Math.cos(a) * 42,
+        20 - j * 3,
+        h / 5,
+        18 - j * 2,
+        j > 3 ? snow : 0x627790,
+        a,
+      );
+    }
+  }
+  for (let z = 1; z < 48; z += 2) {
+    for (const x of [-2, 2]) box(x, 0.012, z, 0.14, 0.02, 1.1, 0xe99833);
+    for (const x of [-11.9, 11.9]) box(x, 1.6, z, 0.3, 3.2, 0.18, ink);
+  }
+  for (const [x, z, w, d, h, color] of blocks) {
+    box(x + 0.5, 0.01, z + 0.5, w, 0.01, d, 0x8a9fb3);
+    box(x, h / 2, z, w, h, d, color);
+    box(x, h, z, w + 0.12, 0.18, d + 0.12, snow);
+    if (h === 4) {
+      for (let i = -3; i <= 3; i += 2) {
+        box(x - Math.sign(x) * 3, 2, z + i, 0.1, 1.3, 1.4, ink);
+        box(x - Math.sign(x) * 3.06, 2, z + i, 0.1, 1, 1.15, 0xffd676);
+      }
+    }
+    for (const side of [-1, 1]) {
+      box(x, 0.25, z + (side * d) / 2, w, 0.5, 0.08, ink);
+      if (w > 6)
+        for (let i = -2; i <= 2; i++) box(x + i * 1.7, 1.65, z + (side * d) / 2, 0.95, 0.3, 0.1, gold);
+    }
+  }
+  for (const [x, z] of [
+    [4, 17],
+    [-4, 32],
+  ]) {
+    box(x, 4, z, 8, 0.45, 0.6, ink);
+    for (const side of [-1, 1]) {
+      box(x + side * 3.85, 2, z, 0.3, 4, 0.4, ink);
+      box(x + side * 3.85, 3.6, z, 0.35, 0.55, 0.45, mint);
+    }
+    for (let i = -3; i <= 3; i++) box(x + i, 4, z, 0.47, 0.32, 0.65, i % 2 ? red : snow);
+  }
+  function tree(x, z, size) {
+    box(x, size * 0.5, z, 0.45, size, 0.45, 0x72422f);
+    for (let i = 0; i < 5; i++) {
+      const w = size * (2.1 - i * 0.37);
+      box(x, size * (1 + i * 0.59), z, w, size * 0.68, w, 0x166050, i * 0.3);
+      box(x, size * (1.31 + i * 0.59), z, w, 0.13, w, snow, i * 0.3);
+    }
+  }
+  for (let i = 0; i < 13; i++) tree(i % 2 ? 14 : -14, i * 4, 1.5 + (i % 3) * 0.43);
+  tree(0, 46, 1.65);
+  const count = n / 6;
+  gl.bindBuffer(gl.ARRAY_BUFFER, fixed);
+  gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, n), gl.STATIC_DRAW);
+  function draw(buffer, length) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    for (const [i, attr] of attrs.entries()) {
+      gl.enableVertexAttribArray(attr);
+      gl.vertexAttribPointer(attr, 3, gl.FLOAT, false, 24, i * 12);
+    }
+    gl.drawArrays(gl.TRIANGLES, 0, length);
+  }
+
+  function render(s, third) {
+    const ratio = Math.min(
+      devicePixelRatio,
+      1.6,
+      1500 / Math.max(canvas.clientWidth, canvas.clientHeight),
+    );
+    const w = Math.round(canvas.clientWidth * ratio),
+      h = Math.round(canvas.clientHeight * ratio);
+    if (!w || !h) return;
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+      gl.viewport(0, 0, w, h);
+    }
+    const cam = camera(s, third),
+      sin = Math.sin(s.yaw),
+      cos = Math.cos(s.yaw);
+    const chase = cam.back > 0.85;
+    const elevation = chase ? cam.back * 0.41 : 0;
+    const focal = Math.min(1.24, (1.95 * w) / h);
+    gl.uniform2f(scale, (focal * h) / w, focal);
+    gl.uniform2f(facing, sin, cos);
+    gl.uniform3f(eye, cam.x, 1.48 + elevation, cam.z);
+    gl.uniform1f(pitch, elevation / (cam.back + 8));
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    draw(fixed, count);
+    n = 0;
+    const t = s.time;
+    for (let i = 0; i < 130; i++) {
+      box(
+        11 * Math.sin(i * 73),
+        8 - ((i * 0.631 + t * 0.85) % 8),
+        (i * 13.7) % 48,
+        0.05,
+        0.06,
+        0.05,
+        0xffffff,
+      );
+    }
+    for (const p of s.drones) {
+      const y = 1.48 + 0.12 * Math.sin(t * 4 + p.phase);
+      const a = Math.atan2(p.x - s.x, p.z - s.z);
+      const part = (x, dy, z, w, h, d, c) =>
+        box(
+          p.x + x * Math.cos(a) + z * Math.sin(a),
+          y + dy,
+          p.z + z * Math.cos(a) - x * Math.sin(a),
+          w,
+          h,
+          d,
+          c,
+          a,
+        );
+      box(p.x, 0.025, p.z, 1, 0.02, 0.6, 0x879fae, a);
+      part(0, 0, 0, 0.97, 0.69, 0.63, p.flash ? snow : ink);
+      part(0, 0, -0.33, 0.78, 0.23, 0.08, red);
+      part(0, 0, -0.38, 0.24, 0.12, 0.05, 0xffea85);
+      for (const side of [-1, 1]) {
+        part(side * 0.62, 0.12, 0, 0.36, 0.32, 0.42, 0xc43824);
+        part(side * 0.68, 0.35, 0, 0.8, 0.08, 0.11, ink);
+      }
+      for (let j = 0; j < p.hp; j++) part((j - (p.hp - 1) / 2) * 0.23, 0.62, 0, 0.18, 0.065, 0.07, red);
+    }
+    for (const b of s.bolts) {
+      box(b.x, 1.45, b.z, 0.36, 0.36, 0.36, red, t * 6);
+      box(b.x, 1.45, b.z, 0.24, 0.5, 0.24, gold, t * 6);
+    }
+    for (const p of s.supplies) {
+      box(p.x, 0.45, p.z, 1, 0.8, 0.8, 0x118579);
+      for (const side of [-1, 1]) {
+        box(p.x, 0.45, p.z + side * 0.41, 0.6, 0.16, 0.04, snow);
+        box(p.x, 0.45, p.z + side * 0.41, 0.16, 0.58, 0.04, snow);
+      }
+    }
+    const goal = route[s.stage];
+    if (goal) {
+      const { x, z } = goal;
+      if (s.stage === 1) {
+        box(x, 0.6, z, 0.83, 1.2, 0.83, ink);
+        box(x, 1.25, z, 0.4, 0.12, 0.4, snow);
+        box(x, 0.62, z, 0.88, 0.7, 0.88, 0x208776);
+      } else box(x, 0.52, z, 1, 1, 1, red);
+      box(x, 0.52, z, 0.2, 1.04, 1.04, gold);
+      box(x, 0.52, z, 1.04, 0.2, 1.04, gold);
+      box(x, 2.2 + 0.18 * Math.sin(t * 4), z, 0.52, 0.52, 0.52, gold, t * 2);
+      for (let j = 0; j < 12; j++)
+        box(x + 1.33 * Math.sin(j * 0.524), 0.06, z + 1.33 * Math.cos(j * 0.524), 0.38, 0.1, 0.38, mint);
+    } else {
+      for (let i = 0; i < 35; i++) {
+        const r = 2.2 - i * 0.048;
+        box(
+          r * Math.sin(i),
+          1.5 + i * 0.14,
+          46 + r * Math.cos(i),
+          0.3,
+          0.3,
+          0.3,
+          [gold, red, mint][i % 3],
+        );
+      }
+    }
+    const bob = Math.sin(s.steps),
+      kick = Math.max(0, s.cooldown - 0.11);
+    function local(x, y, z, w, h, d, c) {
+      box(s.x + x * cos + z * sin, y, s.z + z * cos - x * sin, w, h, d, c, s.yaw);
+    }
+    if (chase) {
+      for (const side of [-1, 1]) {
+        local(0.16 * side, 0.35, 0.2 * side * bob, 0.26, 0.7, 0.33, ink);
+        local(0.39 * side, 1, 0.16, 0.2, 0.38, 0.55, 0x51603c);
+      }
+      local(0, 0.97, 0, 0.64, 0.74, 0.42, 0x596b42);
+      local(0, 1, -0.24, 0.51, 0.55, 0.22, 0x344033);
+      local(0, 1.09, -0.36, 0.38, 0.1, 0.03, gold);
+      for (const side of [-1, 1]) {
+        local(0.18 * side, 0.94, -0.36, 0.055, 0.45, 0.04, ink);
+        local(0.16 * side, 0.105, 0.2 * side * bob, 0.29, 0.2, 0.4, 0x101a23);
+      }
+      local(0, 0.86, -0.38, 0.25, 0.14, 0.08, 0x566445);
+      local(0, 1.6, 0, 0.59, 0.08, 0.56, 0x263a2b);
+      local(0, 0.026, 0, 1.05, 0.02, 0.75, 0x8395a9);
+      local(0, 1.52, 0, 0.46, 0.43, 0.43, 0xb57b52);
+      local(0, 1.66, 0, 0.55, 0.3, 0.53, 0x374837);
+      local(0.43, 1.19, 0.55 - kick, 0.19, 0.21, 0.89, ink);
+    } else {
+      const y = 1.23 + bob * 0.012 + kick * 0.45;
+      local(0.16, y - 0.095, 0.44, 0.2, 0.18, 0.34, 0x596b42);
+      local(0.13, y, 0.55 - kick, 0.2, 0.19, 0.55, ink);
+      local(0.13, y + 0.09, 0.59 - kick, 0.14, 0.055, 0.47, 0x536270);
+      local(0.13, y + 0.13, 0.78 - kick, 0.04, 0.05, 0.04, mint);
+      local(0.13, y, 0.85 - kick, 0.16, 0.16, 0.18, 0xbd6232);
+    }
+    if (kick > 0.035) local(chase ? 0.43 : 0.13, 1.34, 1, 0.22, 0.27, 0.34, gold);
+    gl.bindBuffer(gl.ARRAY_BUFFER, moving);
+    gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, n), gl.DYNAMIC_DRAW);
+    draw(moving, n / 6);
+  }
+  return {
+    render,
+    dispose() {
+      gl.deleteBuffer(fixed);
+      gl.deleteBuffer(moving);
+      gl.deleteProgram(program);
+    },
+  };
+}
+    return { vertex: vertex, fragment: fragment, faces: faces, createView: createView };
+  })();
+  // --- src/patrol/game.js ---
+  const __m2 = (function () {
+    const { blocks, route, createPatrol, tick } = __m0;
+    const { createView } = __m1;
+function mountPatrol(root, audio, exit) {
+  const el = document.createElement('section');
+  el.className = 'patrol';
+  el.innerHTML = `
+    <canvas class="field"></canvas>
+    <div class="orders"><b></b><span></span></div>
+    <div class="switches"><button class="view"></button><button class="pause" aria-label="Пауза">Ⅱ</button></div>
+    <canvas class="radar" width="120" height="220"></canvas>
+    <div class="aim">+</div>
+    <div class="stats"></div>
+    <div class="stick"><i></i></div><button class="fire">ОГОНЬ</button>
+    <div class="brief"><article><small>ЧАСТЬ №365  /  31 ДЕКАБРЯ</small>
+      <h2></h2><p></p><button class="btn btn--primary go"></button>
+      <button class="btn btn--ghost leave">В меню</button></article></div>`;
+  root.append(el);
+  const get = (selector) => el.querySelector(selector);
+  const canvas = get('.field'),
+    view = createView(canvas),
+    brief = get('.brief'),
+    go = get('.go');
+  const radar = get('.radar').getContext('2d');
+  let s = createPatrol(),
+    third = true,
+    running = false,
+    frame,
+    last;
+  const keys = new Set(),
+    pointers = new Map();
+  let right = 0,
+    forward = 0,
+    tap = false;
+  const events = new AbortController();
+  const listen = (node, type, fn) => node.addEventListener(type, fn, { signal: events.signal });
+  function resetInput() {
+    tap = false;
+    keys.clear();
+    pointers.clear();
+    right = forward = 0;
+    get('.stick i').style.transform = '';
+  }
+  function switchView() {
+    third = !third;
+    get('.view').textContent = third ? 'Вид от 3-го' : 'Вид от 1-го';
+  }
+  function panel(title, text, action) {
+    running = false;
+    cancelAnimationFrame(frame);
+    resetInput();
+    get('h2').textContent = title;
+    get('p').textContent = text;
+    go.textContent = action;
+    brief.hidden = false;
+  }
+  function dispose() {
+    cancelAnimationFrame(frame);
+    events.abort();
+    view?.dispose();
+    el.remove();
+  }
+  get('.leave').onclick = exit;
+  if (!view) {
+    panel(
+      '3D недоступен',
+      'Для караула нужен WebGL. Открой игру в Safari или Chrome с аппаратным ускорением.',
+      '',
+    );
+    go.remove();
+    return dispose;
+  }
+  const controls = matchMedia('(pointer: coarse)').matches
+    ? 'Слева — ходьба, справа веди пальцем для поворота. Удерживай «Огонь». Кнопка вида меняет камеру.'
+    : 'WASD — ходьба, ← → или мышь с зажатой кнопкой — поворот. ЛКМ или пробел — огонь. V — камера, Esc — пауза.';
+  function pause() {
+    if (running) panel('Привал', controls, 'Продолжить');
+  }
+  go.onclick = () => {
+    if (!s.hp || s.stage === route.length) s = createPatrol();
+    brief.hidden = true;
+    running = true;
+    last = performance.now();
+    frame = requestAnimationFrame(loop);
+  };
+  get('.pause').onclick = pause;
+  get('.view').onclick = switchView;
+  listen(window, 'blur', pause);
+  listen(document, 'visibilitychange', () => {
+    if (document.hidden) pause();
+  });
+  listen(window, 'keydown', (e) => {
+    if (!running) return;
+    if (e.code === 'Escape') pause();
+    if (e.code === 'KeyV' && !e.repeat) switchView();
+    if (['Space', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.code))
+      e.preventDefault();
+    keys.add(e.code);
+  });
+  listen(window, 'keyup', (e) => keys.delete(e.code));
+  function steer(e) {
+    const p = pointers.get(e.pointerId);
+    if (!p) return;
+    const dx = e.clientX - p.x,
+      dy = e.clientY - p.y;
+    if (p.stick) {
+      const r = Math.max(35, Math.hypot(dx, dy));
+      right = dx / r;
+      forward = -dy / r;
+      get('.stick i').style.transform = 'translate(' + right * 35 + 'px,' + -forward * 35 + 'px)';
+    } else {
+      s.yaw += dx * 0.009;
+      p.x = e.clientX;
+    }
+  }
+  listen(el, 'pointerdown', (e) => {
+    if (!running || e.target.closest('.switches,.brief')) return;
+    const stick = e.target.closest('.stick');
+    const rect = stick?.getBoundingClientRect();
+    el.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, {
+      stick,
+      x: rect ? rect.left + rect.width / 2 : e.clientX,
+      y: rect ? rect.top + rect.height / 2 : e.clientY,
+      fire: e.target === get('.fire') || (e.pointerType === 'mouse' && e.button === 0),
+    });
+    if (pointers.get(e.pointerId).fire) tap = true;
+    steer(e);
+  });
+  listen(el, 'pointermove', steer);
+  listen(el, 'lostpointercapture', (e) => {
+    if (pointers.get(e.pointerId)?.stick) {
+      forward = right = 0;
+      get('.stick i').style.transform = '';
+    }
+    pointers.delete(e.pointerId);
+  });
+  listen(el, 'contextmenu', (e) => e.preventDefault());
+
+  function hud() {
+    const hunt = s.stage === 2 && s.drones.length;
+    const objective = route[s.stage];
+    if (!objective) return;
+    const distance = (p) => Math.hypot(p.x - s.x, p.z - s.z);
+    const target = hunt ? [...s.drones].sort((a, b) => distance(a) - distance(b))[0] : objective;
+    const angle = Math.atan2(target.x - s.x, target.z - s.z) - s.yaw;
+    const arrow = '↑↗→↘↓↙←↖'[((Math.round((angle * 4) / Math.PI) % 8) + 8) % 8];
+    get('.orders b').textContent =
+      objective.area +
+      '  ·  ' +
+      (s.stage + 1) +
+      '/3   ' +
+      arrow +
+      ' ' +
+      Math.ceil(distance(target)) +
+      ' м';
+    get('.orders span').textContent = hunt ? 'Сбей оставшиеся дроны' : objective.task;
+    get('.stats').textContent = '♥ ' + s.hp + '   /   Дроны ' + s.kills + '/6';
+    get('.aim').textContent = s.hit ? '×' : '+';
+    el.classList.toggle('hurt', s.hurt > 0.3);
+    radar.setTransform(4, 0, 0, -4, 60, 206);
+    radar.clearRect(-15, -4, 30, 56);
+    radar.fillStyle = '#96a6ac';
+    for (const [x, z, w, d] of blocks) radar.fillRect(x - w / 2, z - d / 2, w, d);
+    function dot(p, color, r) {
+      radar.fillStyle = color;
+      radar.beginPath();
+      radar.arc(p.x, p.z, r, 0, Math.PI * 2);
+      radar.fill();
+    }
+    for (const p of s.drones) dot(p, '#ff5041', 1);
+    for (const p of s.supplies) dot(p, '#46dac2', 0.8);
+    dot(target, '#ffcd45', 1.5);
+    radar.translate(s.x, s.z);
+    radar.rotate(-s.yaw);
+    radar.fillStyle = 'white';
+    radar.beginPath();
+    radar.moveTo(0, 2.5);
+    radar.lineTo(-1.5, -1.4);
+    radar.lineTo(1.5, -1.4);
+    radar.fill();
+  }
+  function loop(now) {
+    const axis = (a, b) => Number(keys.has(a)) - Number(keys.has(b));
+    tick(
+      s,
+      {
+        forward: forward + axis('KeyW', 'KeyS') + axis('ArrowUp', 'ArrowDown'),
+        right: right + axis('KeyD', 'KeyA'),
+        turn: axis('ArrowRight', 'ArrowLeft'),
+        fire: tap || keys.has('Space') || [...pointers.values()].some((p) => p.fire),
+      },
+      Math.min(0.05, (now - last) / 1000),
+      (id) => audio.playSfx(id),
+    );
+    tap = false;
+    last = now;
+    view.render(s, third);
+    hud();
+    if (!s.hp)
+      panel(
+        'Караул снят',
+        'Сбито дронов — ' + s.kills + ' из 6. Уходи в сторону от зарядов и подбирай зелёные аптечки.',
+        'Ещё попытка',
+      );
+    else if (s.stage === route.length)
+      panel(
+        'Ёлка горит!',
+        'Славон доставил посылку и спас Новый год за ' +
+          Math.ceil(s.time) +
+          ' с. Сержант отменил ночную уборку снега. До утра.',
+        'Ещё раз',
+      );
+    else frame = requestAnimationFrame(loop);
+  }
+  get('.view').textContent = 'Вид от 3-го';
+  view.render(s, third);
+  hud();
+  panel(
+    'Новогодний караул',
+    'Славон, до боя курантов забери посылку Владоса, найди батарею и зажги ёлку на плацу. Сбей шесть взбесившихся дронов. Жёлтая метка ведёт к цели.\n\n' +
+      controls,
+    'На пост',
+  );
+  return dispose;
+}
+    return { mountPatrol: mountPatrol };
+  })();
+  // --- src/config.js ---
+  const __m3 = (function () {
 const GAME_CONFIG = {
   passcodes: ['АУРА', '365', 'СЛАВОН'],
   storageKeys: {
@@ -14,8 +707,8 @@ const GAME_CONFIG = {
     return { GAME_CONFIG: GAME_CONFIG };
   })();
   // --- src/engine/state.js ---
-  const __m1 = (function () {
-    const { GAME_CONFIG } = __m0;
+  const __m4 = (function () {
+    const { GAME_CONFIG } = __m3;
 const STAT_KEYS = ['aura', 'nerves', 'ustav', 'director'];
 
 const { min: MIN_STAT, max: MAX_STAT, start: START_STAT } = GAME_CONFIG.statBounds;
@@ -138,7 +831,7 @@ function saveUnlockedEnding(endingId, storage) {
     return { STAT_KEYS: STAT_KEYS, clamp: clamp, normalizePasscode: normalizePasscode, resolveStorage: resolveStorage, createInitialState: createInitialState, applyDelta: applyDelta, resolveEnding: resolveEnding, verifyPasscode: verifyPasscode, loadUnlockedEndings: loadUnlockedEndings, saveUnlockedEnding: saveUnlockedEnding };
   })();
   // --- src/data/story.js ---
-  const __m2 = (function () {
+  const __m5 = (function () {
 const IMAGE_MANIFEST = {
   title: 'assets/images/title.jpg',
   act1_train: 'assets/images/act1_train.jpg',
@@ -1091,8 +1784,8 @@ const ENDINGS = {
     return { IMAGE_MANIFEST: IMAGE_MANIFEST, AUDIO_MANIFEST: AUDIO_MANIFEST, slavaLine: slavaLine, npcLine: npcLine, MINIGAME_OUTCOMES: MINIGAME_OUTCOMES, ACTS: ACTS, ENDINGS: ENDINGS };
   })();
   // --- src/minigames/common.js ---
-  const __m3 = (function () {
-    const { MINIGAME_OUTCOMES } = __m2;
+  const __m6 = (function () {
+    const { MINIGAME_OUTCOMES } = __m5;
 const STAT_KEYS = ['aura', 'nerves', 'ustav', 'director'];
 
 function computeDelta(gameId, tier) {
@@ -1252,8 +1945,8 @@ function createLifecycle(onComplete) {
     return { STAT_KEYS: STAT_KEYS, computeDelta: computeDelta, buildOutcome: buildOutcome, safeSfx: safeSfx, createEl: createEl, TOUCH_DEFAULTS: TOUCH_DEFAULTS, applyTouchStyles: applyTouchStyles, createLifecycle: createLifecycle };
   })();
   // --- src/minigames/backpack.js ---
-  const __m4 = (function () {
-    const { applyTouchStyles, buildOutcome, createEl, createLifecycle, safeSfx } = __m3;
+  const __m7 = (function () {
+    const { applyTouchStyles, buildOutcome, createEl, createLifecycle, safeSfx } = __m6;
 const BACKPACK_TIME_LIMIT_S = 30;
 
 const BACKPACK_ITEMS = [
@@ -1447,8 +2140,8 @@ function mountBackpackMinigame(container, { onSfx, onComplete } = {}) {
     return { BACKPACK_TIME_LIMIT_S: BACKPACK_TIME_LIMIT_S, BACKPACK_ITEMS: BACKPACK_ITEMS, ITEM_BY_ID: ITEM_BY_ID, MAX_SCORE: MAX_SCORE, buildSummary: buildSummary, evaluateBackpackSelection: evaluateBackpackSelection, mountBackpackMinigame: mountBackpackMinigame };
   })();
   // --- src/minigames/wakeup.js ---
-  const __m5 = (function () {
-    const { applyTouchStyles, buildOutcome, createEl, createLifecycle, safeSfx } = __m3;
+  const __m8 = (function () {
+    const { applyTouchStyles, buildOutcome, createEl, createLifecycle, safeSfx } = __m6;
 const WAKEUP_TIME_LIMIT_S = 45;
 const WAKEUP_GOLD_MIN_LEFT_S = 20;
 const WAKEUP_GOLD_MAX_MISTAKES = 1;
@@ -1653,8 +2346,8 @@ function mountWakeupMinigame(container, { onSfx, onComplete } = {}) {
     return { WAKEUP_TIME_LIMIT_S: WAKEUP_TIME_LIMIT_S, WAKEUP_GOLD_MIN_LEFT_S: WAKEUP_GOLD_MIN_LEFT_S, WAKEUP_GOLD_MAX_MISTAKES: WAKEUP_GOLD_MAX_MISTAKES, WAKEUP_STEPS: WAKEUP_STEPS, stepWakeupSequence: stepWakeupSequence, shuffle: shuffle, mountWakeupMinigame: mountWakeupMinigame };
   })();
   // --- src/minigames/rhythm.js ---
-  const __m6 = (function () {
-    const { applyTouchStyles, buildOutcome, createEl, createLifecycle, safeSfx } = __m3;
+  const __m9 = (function () {
+    const { applyTouchStyles, buildOutcome, createEl, createLifecycle, safeSfx } = __m6;
 const RHYTHM_CONFIG = {
   durationMs: 24000,
   firstNoteMs: 1400,
@@ -1928,8 +2621,8 @@ function mountRhythmMinigame(container, { onSfx, onComplete } = {}) {
     return { RHYTHM_CONFIG: RHYTHM_CONFIG, LANE_PATTERN: LANE_PATTERN, judgeRhythmHit: judgeRhythmHit, createRhythmChart: createRhythmChart, NOTE_SCORE: NOTE_SCORE, mountRhythmMinigame: mountRhythmMinigame };
   })();
   // --- src/minigames/stealth.js ---
-  const __m7 = (function () {
-    const { applyTouchStyles, buildOutcome, createEl, createLifecycle, safeSfx } = __m3;
+  const __m10 = (function () {
+    const { applyTouchStyles, buildOutcome, createEl, createLifecycle, safeSfx } = __m6;
 const STEALTH_CONFIG = {
   targetProgress: 100,
   progressPerSecond: 12.5,
@@ -2205,22 +2898,22 @@ function mountStealthMinigame(container, { onSfx, onComplete } = {}) {
     return { STEALTH_CONFIG: STEALTH_CONFIG, STEALTH_CYCLE_MS: STEALTH_CYCLE_MS, getStealthAlert: getStealthAlert, stepStealthState: stepStealthState, ALERT_VIEW: ALERT_VIEW, mountStealthMinigame: mountStealthMinigame };
   })();
   // --- src/minigames/index.js ---
-  const __m8 = (function () {
-    const { mountBackpackMinigame } = __m4;
-    const { mountWakeupMinigame } = __m5;
-    const { mountRhythmMinigame } = __m6;
-    const { mountStealthMinigame } = __m7;
+  const __m11 = (function () {
+    const { mountBackpackMinigame } = __m7;
+    const { mountWakeupMinigame } = __m8;
+    const { mountRhythmMinigame } = __m9;
+    const { mountStealthMinigame } = __m10;
 const MINIGAME_MOUNTERS = {
   backpack: mountBackpackMinigame,
   wakeup: mountWakeupMinigame,
   rhythm: mountRhythmMinigame,
   stealth: mountStealthMinigame,
 };
-    return { MINIGAME_MOUNTERS: MINIGAME_MOUNTERS, mountBackpackMinigame: mountBackpackMinigame, mountWakeupMinigame: mountWakeupMinigame, mountRhythmMinigame: mountRhythmMinigame, mountStealthMinigame: mountStealthMinigame, BACKPACK_ITEMS: __m4["BACKPACK_ITEMS"], BACKPACK_TIME_LIMIT_S: __m4["BACKPACK_TIME_LIMIT_S"], evaluateBackpackSelection: __m4["evaluateBackpackSelection"], WAKEUP_STEPS: __m5["WAKEUP_STEPS"], WAKEUP_TIME_LIMIT_S: __m5["WAKEUP_TIME_LIMIT_S"], stepWakeupSequence: __m5["stepWakeupSequence"], RHYTHM_CONFIG: __m6["RHYTHM_CONFIG"], createRhythmChart: __m6["createRhythmChart"], judgeRhythmHit: __m6["judgeRhythmHit"], STEALTH_CONFIG: __m7["STEALTH_CONFIG"], STEALTH_CYCLE_MS: __m7["STEALTH_CYCLE_MS"], getStealthAlert: __m7["getStealthAlert"], stepStealthState: __m7["stepStealthState"], computeDelta: __m3["computeDelta"] };
+    return { MINIGAME_MOUNTERS: MINIGAME_MOUNTERS, mountBackpackMinigame: mountBackpackMinigame, mountWakeupMinigame: mountWakeupMinigame, mountRhythmMinigame: mountRhythmMinigame, mountStealthMinigame: mountStealthMinigame, BACKPACK_ITEMS: __m7["BACKPACK_ITEMS"], BACKPACK_TIME_LIMIT_S: __m7["BACKPACK_TIME_LIMIT_S"], evaluateBackpackSelection: __m7["evaluateBackpackSelection"], WAKEUP_STEPS: __m8["WAKEUP_STEPS"], WAKEUP_TIME_LIMIT_S: __m8["WAKEUP_TIME_LIMIT_S"], stepWakeupSequence: __m8["stepWakeupSequence"], RHYTHM_CONFIG: __m9["RHYTHM_CONFIG"], createRhythmChart: __m9["createRhythmChart"], judgeRhythmHit: __m9["judgeRhythmHit"], STEALTH_CONFIG: __m10["STEALTH_CONFIG"], STEALTH_CYCLE_MS: __m10["STEALTH_CYCLE_MS"], getStealthAlert: __m10["getStealthAlert"], stepStealthState: __m10["stepStealthState"], computeDelta: __m6["computeDelta"] };
   })();
   // --- src/engine/assets.js ---
-  const __m9 = (function () {
-    const { AUDIO_MANIFEST } = __m2;
+  const __m12 = (function () {
+    const { AUDIO_MANIFEST } = __m5;
 const AUDIO_FOLDER_BY_ID = new Map();
 for (const folder of ['slava', 'npc', 'sfx']) {
   for (const entry of AUDIO_MANIFEST[folder] ?? []) {
@@ -2244,14 +2937,16 @@ function audioPathForId(id) {
     return { AUDIO_FOLDER_BY_ID: AUDIO_FOLDER_BY_ID, resolveAssetUrl: resolveAssetUrl, audioPathForId: audioPathForId };
   })();
   // --- src/engine/audio.js ---
-  const __m10 = (function () {
-    const { audioPathForId, resolveAssetUrl: defaultResolveAssetUrl } = __m9;
+  const __m13 = (function () {
+    const { audioPathForId, resolveAssetUrl: defaultResolveAssetUrl } = __m12;
 const SILENT_WAV_DATA_URI =
   'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA=';
 
 const SFX_ALIASES = {
   click: 'click',
   tap: 'click',
+  shot: 'shot',
+  hit: 'hit',
   ui: 'click',
   drum: 'drum',
   ok: 'ok',
@@ -2270,6 +2965,8 @@ const SFX_ALIASES = {
 // Each note: [frequencyHz, startOffsetS, durationS, waveform, gain]
 const SFX_CUES = {
   click: [[880, 0, 0.045, 'triangle', 0.06]],
+  shot: [[96, 0, 0.085, 'sawtooth', 0.12]],
+  hit: [[96, 0, 0.085, 'sawtooth', 0.12], [740, 0.035, 0.06, 'square', 0.045]],
   drum: [
     [130, 0, 0.16, 'sine', 0.22],
     [95, 0.13, 0.18, 'sine', 0.18],
@@ -2605,9 +3302,9 @@ function createAudioController({
     return { SILENT_WAV_DATA_URI: SILENT_WAV_DATA_URI, SFX_ALIASES: SFX_ALIASES, SFX_CUES: SFX_CUES, defaultCreateAudioElement: defaultCreateAudioElement, defaultCreateAudioContext: defaultCreateAudioContext, createAudioController: createAudioController };
   })();
   // --- src/ui/chatScene.js ---
-  const __m11 = (function () {
-    const { IMAGE_MANIFEST } = __m2;
-    const { resolveAssetUrl } = __m9;
+  const __m14 = (function () {
+    const { IMAGE_MANIFEST } = __m5;
+    const { resolveAssetUrl } = __m12;
 function el(doc, tag, className, text) {
   const node = doc.createElement(tag);
   if (className) node.className = className;
@@ -2693,7 +3390,7 @@ function renderChatScene(sceneOrMessages, { audio } = {}) {
     return { el: el, avatarClass: avatarClass, renderChatScene: renderChatScene };
   })();
   // --- src/data/guide.js ---
-  const __m12 = (function () {
+  const __m15 = (function () {
 const GUIDE_CARDS = [
   {
     id: 'tip_act1',
@@ -2772,8 +3469,8 @@ function formatFullGuideText() {
     return { GUIDE_CARDS: GUIDE_CARDS, formatFullGuideText: formatFullGuideText };
   })();
   // --- src/ui/guideModal.js ---
-  const __m13 = (function () {
-    const { GUIDE_CARDS, formatFullGuideText } = __m12;
+  const __m16 = (function () {
+    const { GUIDE_CARDS, formatFullGuideText } = __m15;
 function el(doc, tag, className, text) {
   const node = doc.createElement(tag);
   if (className) node.className = className;
@@ -2982,15 +3679,16 @@ function openGuideModal({ onClose, container } = {}) {
     return { el: el, buildBullets: buildBullets, copyTextToClipboard: copyTextToClipboard, renderInlineTipCard: renderInlineTipCard, activeModal: activeModal, openGuideModal: openGuideModal };
   })();
   // --- src/ui/app.js ---
-  const __m14 = (function () {
-    const { GAME_CONFIG } = __m0;
-    const { STAT_KEYS, applyDelta, createInitialState, loadUnlockedEndings, resolveEnding, saveUnlockedEnding, verifyPasscode } = __m1;
-    const { ACTS, ENDINGS, IMAGE_MANIFEST } = __m2;
-    const { MINIGAME_MOUNTERS } = __m8;
-    const { resolveAssetUrl } = __m9;
-    const { createAudioController } = __m10;
-    const { renderChatScene } = __m11;
-    const { openGuideModal, renderInlineTipCard } = __m13;
+  const __m17 = (function () {
+    const { mountPatrol } = __m2;
+    const { GAME_CONFIG } = __m3;
+    const { STAT_KEYS, applyDelta, createInitialState, loadUnlockedEndings, resolveEnding, saveUnlockedEnding, verifyPasscode } = __m4;
+    const { ACTS, ENDINGS, IMAGE_MANIFEST } = __m5;
+    const { MINIGAME_MOUNTERS } = __m11;
+    const { resolveAssetUrl } = __m12;
+    const { createAudioController } = __m13;
+    const { renderChatScene } = __m14;
+    const { openGuideModal, renderInlineTipCard } = __m16;
 const STAT_META = {
   aura: { icon: '🔥', label: 'Аура' },
   nerves: { icon: '🧠', label: 'Нервы' },
@@ -3095,6 +3793,7 @@ function initApp(root) {
   let phase = 'scene';
   let currentScreen = 'kpp';
   let activeMinigame = null;
+  let disposePatrol = null;
   let pendingReaction = null;
   let minigameResult = null;
   let actionLocked = false;
@@ -3127,6 +3826,8 @@ function initApp(root) {
 
   function setScreen(name) {
     if (currentScreen !== name) {
+      disposePatrol?.();
+      disposePatrol = null;
       actionLocked = false;
       if (lockTimer) {
         clearTimeout(lockTimer);
@@ -3310,7 +4011,16 @@ function initApp(root) {
       });
     });
 
-    content.append(badge, listenBtn, startBtn);
+    const patrol = makeEl(doc, 'button', 'btn patrol-entry', '3D  ·  Новогодний караул');
+    patrol.type = 'button';
+    patrol.addEventListener('click', () => {
+      audio.unlock();
+      audio.stopAll();
+      setScreen('patrol');
+      clearNode(screenEl);
+      disposePatrol = mountPatrol(screenEl, audio, showTitle);
+    });
+    content.append(badge, listenBtn, startBtn, patrol);
     page.append(hero, content);
     screenEl.appendChild(page);
   }
@@ -3900,6 +4610,7 @@ function initApp(root) {
     startNewGame,
     getState: () => state,
     destroy: () => {
+      disposePatrol?.();
       destroyMinigame();
       closeZeroModal();
       audio.stopAll();

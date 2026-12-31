@@ -733,7 +733,7 @@ function resolveStorage(storage) {
 function createInitialState() {
   return {
     actIndex: 0,
-    sceneId: 'act1_s1',
+    sceneId: 'uni_class',
     stats: { aura: START_STAT, nerves: START_STAT, ustav: START_STAT, director: START_STAT },
     flags: {},
     zeroTriggered: {},
@@ -990,10 +990,149 @@ const MINIGAME_OUTCOMES = {
 
 const ACTS = [
   {
-    id: 'act1',
+    id: 'university',
     number: 1,
+    title: 'Диплом Славика',
+    stageSubtitle: 'Акт 1 из 7 • Краснодар · КГУФКСТ',
+    imageId: 'slava_director',
+    tipId: null,
+    minigameId: null,
+    scenes: [
+      {
+        id: 'uni_class',
+        speaker: 'narrator',
+        speakerName: 'Краснодар · Февраль',
+        text: 'Славик заканчивает четвёртый курс Кубанского государственного университета физической культуры, спорта и туризма. Направление — «Режиссура театрализованных представлений и праздников». На паре по драматургии мастер даёт задание: «Вот тебе стадион и восемь бегунов. Как без слов показать выпускной?»',
+        choices: [
+          {
+            id: 'relay',
+            label: 'Выпускник передаёт эстафету первокурснику',
+            delta: { director: 3 },
+            reaction: '«А если они оба не отпускают палочку?» Славик замирает. Вот он, конфликт! Четыре года ждал диплома, а уходить жалко.',
+            nextSceneId: 'uni_relay',
+          },
+          {
+            id: 'team',
+            label: 'Вся группа возвращается за отставшим',
+            delta: { aura: 3 },
+            reaction: '«То есть за тем, кто до сих пор сдаёт физру?» — уточняет Владос. Славик молча вписывает его в главную роль.',
+            nextSceneId: 'uni_team',
+          },
+        ],
+      },
+      {
+        id: 'uni_relay',
+        speaker: 'slava',
+        speakerName: 'Славик · Мастерство режиссёра',
+        portraitId: 'slava_portrait',
+        text: 'С верхнего ряда вообще не видно, что они за палочку вцепились. Мастер говорит: «Меняй мизансцену». Так, ребята, ещё раз с поворота!',
+        choices: [
+          {
+            id: 'freeze',
+            label: 'Остановить остальных и вывести двоих вперёд',
+            delta: { director: 3, nerves: -1 },
+            reaction: 'Шестеро замирают. Выпускник медленно разжимает пальцы. В тишине с трибуны доносится: «Слав, у меня аж мурашки».',
+            nextSceneId: 'uni_run',
+          },
+          {
+            id: 'echo',
+            label: 'Пусть все четыре пары повторят этот жест',
+            delta: { ustav: 2, director: 1 },
+            reaction: 'На четвёртой попытке все попадают в такт. По стадиону идёт волна прощаний. Мастер впервые откладывает красную ручку.',
+            nextSceneId: 'uni_run',
+          },
+        ],
+      },
+      {
+        id: 'uni_team',
+        speaker: 'slava',
+        speakerName: 'Славик · Мастерство режиссёра',
+        portraitId: 'slava_portrait',
+        text: 'Владос, ты слишком быстро бежишь для отставшего! С трибуны кажется, что это ты всех догоняешь. Как показать, что ребята решили вернуться за другом?',
+        choices: [
+          {
+            id: 'turn',
+            label: 'Развернуть лидера в шаге от ленты',
+            delta: { director: 3, nerves: -1 },
+            reaction: 'Рука уже тянется к ленте. Лидер оглядывается и бежит назад. За ним срывается вся группа. Мастер хлопает прямо с верхнего ряда.',
+            nextSceneId: 'uni_run',
+          },
+          {
+            id: 'lane',
+            label: 'Выстроить живой коридор до финиша',
+            delta: { aura: 2, ustav: 1 },
+            reaction: 'Бегуны встречают Владоса и по одному пристраиваются рядом. Финишируют плечом к плечу. «А теперь так же, только без одышки!»',
+            nextSceneId: 'uni_run',
+          },
+        ],
+      },
+      {
+        id: 'uni_run',
+        speaker: 'narrator',
+        speakerName: 'Май · Генеральная репетиция',
+        text: 'За минуту до финала дипломного спектакля «Последний круг» колонки замолкают. Бегуны привыкли выходить на удар барабана. В рации шёпот: «Славон, мы уже на старте. Что делаем?»',
+        choices: [
+          {
+            id: 'clap',
+            label: 'Задать ритм хлопками с трибуны',
+            delta: { aura: 3, nerves: -2 },
+            reaction: 'Раз, два, три — и весь сектор хлопает вместе со Славиком. Бегуны выходят вовремя. Звук вернулся, но барабан из финала вычеркнули.',
+            nextSceneId: 'uni_defense',
+          },
+          {
+            id: 'signal',
+            label: 'Передать по рации команду следить за флагом',
+            delta: { ustav: 2, nerves: 2 },
+            reaction: 'Славик поднимает красный флаг. Взмах — и восемь человек срываются с места. В режиссёрском плане появляется графа «Запасной сигнал».',
+            nextSceneId: 'uni_defense',
+          },
+        ],
+      },
+      {
+        id: 'uni_defense',
+        speaker: 'narrator',
+        speakerName: 'Июнь · Защита диплома',
+        text: 'На экране замирает последний кадр постановки. Председатель комиссии листает режиссёрскую экспликацию. «Вячеслав, секунды мы засекли. А в какой момент ваш забег стал спектаклем?»',
+        choices: [
+          {
+            id: 'meaning',
+            label: 'Когда бегунам пришлось выбирать, что важнее победы',
+            delta: { director: 4 },
+            reaction: 'Славик отматывает запись и показывает тот самый жест. «Вот здесь я перестал смотреть на секундомер», — улыбается председатель. За диплом — «отлично»!',
+            nextSceneId: 'uni_graduate',
+          },
+          {
+            id: 'joke',
+            label: 'Когда на репетиции умерли колонки',
+            delta: { aura: 2, nerves: -1 },
+            reaction: 'Комиссия смеётся. «А теперь по существу». Славик показывает, как одним сигналом собрал восьмёрку без музыки. За находчивость хвалят, за сумбур снимают балл. Диплом защищён на «хорошо»!',
+            nextSceneId: 'uni_graduate',
+          },
+        ],
+      },
+      {
+        id: 'uni_graduate',
+        speaker: 'slava',
+        speakerName: 'Славик · После защиты',
+        portraitId: 'slava_director',
+        text: 'Мам, всё! Защитился! Да, теперь официально режиссёр. Нет, выпускной я вести не буду… Подожди, мне уже микрофон несут.',
+        choices: [
+          {
+            id: 'home',
+            label: 'Отгулять выпускной и вернуться в Новороссийск',
+            delta: { nerves: 1 },
+            reaction: 'К декабрю диплом висит над столом. А на столе лежит повестка. Владос пишет: «Славон, у тебя новый коллектив. И костюмы уже выдали».',
+            nextSceneId: 'TIP',
+          },
+        ],
+      },
+    ],
+  },
+  {
+    id: 'act1',
+    number: 2,
     title: 'Сценарий призыва',
-    stageSubtitle: 'Акт 1 из 6 • Новоросс → поезд на юг',
+    stageSubtitle: 'Акт 2 из 7 • Новоросс → поезд на юг',
     imageId: 'act1_train',
     tipId: 'tip_act1',
     minigameId: 'backpack',
@@ -1105,9 +1244,9 @@ const ACTS = [
   },
   {
     id: 'act2',
-    number: 2,
+    number: 3,
     title: 'Кастинг на плацу',
-    stageSubtitle: 'Акт 2 из 6 • КМБ в горах Дагестана',
+    stageSubtitle: 'Акт 3 из 7 • КМБ в горах Дагестана',
     imageId: 'act2_kmb',
     tipId: 'tip_act2',
     minigameId: 'wakeup',
@@ -1228,9 +1367,9 @@ const ACTS = [
   },
   {
     id: 'act3',
-    number: 3,
+    number: 4,
     title: 'Техническая группа',
-    stageSubtitle: 'Акт 3 из 6 • Казарма и «Аура»',
+    stageSubtitle: 'Акт 4 из 7 • Казарма и «Аура»',
     imageId: 'act3_barracks',
     tipId: 'tip_act3',
     minigameId: null,
@@ -1414,9 +1553,9 @@ const ACTS = [
   },
   {
     id: 'act4',
-    number: 4,
+    number: 5,
     title: 'Сводная репетиция',
-    stageSubtitle: 'Акт 4 из 6 • Клуб части: «Ты же режиссёр!»',
+    stageSubtitle: 'Акт 5 из 7 • Клуб части: «Ты же режиссёр!»',
     imageId: 'act4_club',
     tipId: 'tip_act4',
     minigameId: 'rhythm',
@@ -1512,9 +1651,9 @@ const ACTS = [
   },
   {
     id: 'act5',
-    number: 5,
+    number: 6,
     title: 'Тайный созвон',
-    stageSubtitle: 'Акт 5 из 6 • Полигон и чат с домом',
+    stageSubtitle: 'Акт 6 из 7 • Полигон и чат с домом',
     imageId: 'act5_field',
     tipId: 'tip_act5',
     minigameId: 'stealth',
@@ -1628,9 +1767,9 @@ const ACTS = [
   },
   {
     id: 'act6',
-    number: 6,
+    number: 7,
     title: 'Премьера — Дембельский аккорд',
-    stageSubtitle: 'Акт 6 из 6 • Финал • Новоросс / Крас',
+    stageSubtitle: 'Акт 7 из 7 • Финал • Новоросс / Крас',
     imageId: 'act6_dembel',
     tipId: null,
     minigameId: null,
@@ -4001,7 +4140,7 @@ function initApp(root) {
       audio.playVoice('slava_intro');
     });
 
-    const startBtn = makeEl(doc, 'button', 'btn btn--primary start-btn', 'Начать службу');
+    const startBtn = makeEl(doc, 'button', 'btn btn--primary start-btn', 'Начать историю');
     startBtn.type = 'button';
     startBtn.addEventListener('click', () => {
       runLocked(() => {
@@ -4033,7 +4172,7 @@ function initApp(root) {
     clearNode(hudEl);
 
     const top = makeEl(doc, 'div', 'hud-top');
-    const badge = makeEl(doc, 'span', 'act-badge', `Акт ${act.number}/6`);
+    const badge = makeEl(doc, 'span', 'act-badge', `Акт ${act.number}/${ACTS.length}`);
     const title = makeEl(doc, 'span', 'hud-act-title', act.title);
     const actions = makeEl(doc, 'div', 'hud-actions');
 
@@ -4104,6 +4243,7 @@ function initApp(root) {
     const act = currentAct();
     clearNode(bannerEl);
     const img = makeImage(doc, resolveAssetUrl(IMAGE_MANIFEST[act.imageId]), act.title, 'act-banner__img');
+    if (act.id === 'university') img.style.objectPosition = '50% 82%';
     img.loading = 'eager';
     const caption = makeEl(doc, 'div', 'act-banner__caption');
     caption.appendChild(makeEl(doc, 'span', 'act-banner__subtitle', act.stageSubtitle));
